@@ -62,6 +62,9 @@ account.
 | `azure_subscription_id` | Azure subscription holding the registry | No | `""` |
 | `github_token` | Token that pushes to `ghcr.io` with `registry: github` | No | the workflow's `GITHUB_TOKEN` |
 | `mirror_registry` | In `manifest` mode only: a second registry that receives a copy of the manifest list just pushed, under the same repository and tags. Valid values: `azure`. The copy is made with `docker buildx imagetools create` from the primary registry; nothing is rebuilt, and the version tag is locked on the mirror after the copy | No | `""` |
+| `mirror_latest` | With `mirror_registry`: whether the copy also moves the mirror's `latest` tag. `false` for a pull request or other pre-release image | No | `"true"` |
+| `mirror_lock` | With `mirror_registry: azure`: whether the version tag is locked (`write-enabled false`) on the mirror after the copy. `false` for a pull request or other pre-release image, because a locked tag cannot be purged | No | `"true"` |
+| `pull_registry` | In `build` and `multi-arch` modes: a further registry to log in to before the build, so the Dockerfile can pull a base image from it. Valid values: `azure`, which logs in to `azure_registry` as `azure_client_id` (`AcrPull` is enough). Ignored when `registry` is `azure`; an error in `manifest` mode | No | `""` |
 | `sign` | In `manifest` mode only: `true` signs the manifest list (and its mirror) with cosign, keyless, with the job's GitHub OIDC identity. The job needs `id-token: write`. The signature goes to the public Sigstore transparency log, which names the repository and workflow, so use it for public repositories. Verify with `cosign verify <image>@<digest> --certificate-identity-regexp '^https://github.com/<owner>/<repo>/' --certificate-oidc-issuer https://token.actions.githubusercontent.com` | No | `"false"` |
 | `platforms` | Platforms to build for (e.g., `linux/amd64`, `linux/arm64`) | No | `linux/arm64,linux/amd64` |
 | `build_args` | Additional build arguments to pass to docker build | No | `""` |
@@ -419,6 +422,41 @@ Both registries then hold identical digests for `<repository_name>/<name>:<TAG_V
 --write-enabled false`), the counterpart of ECR's immutable tags. A registry that is not `aws`
 cannot be the primary of a mirror: `manifest` mode exists for `aws` and `azure` only, and
 mirroring Azure to itself is refused.
+
+### Base images from a second registry
+
+A Dockerfile may pull its base image from a registry other than the one the image is pushed
+to. `pull_registry: azure` logs in to the Azure Container Registry before the build, beside
+the login to `registry`, so both `FROM <account>.dkr.ecr.<region>.amazonaws.com/...` and
+`FROM <name>.azurecr.io/...` resolve in the same build. The identity needs `AcrPull` only, and
+its federated credential must trust the run (pull requests included, if they build).
+
+```yaml
+- uses: martoc/action-container-build@v0
+  with:
+    registry: aws
+    region: eu-central-1
+    aws_account_id: "123456789012"
+    repository_name: data-platform
+    mode: multi-arch
+    platforms: linux/arm64
+    pull_registry: azure
+    azure_registry: ${{ vars.AZURE_CONTAINER_REGISTRY }}
+    azure_client_id: ${{ vars.AZURE_ACR_PULL_CLIENT_ID }}
+    azure_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+    azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+```
+
+### Mirroring a pull request image
+
+A pull request image is mirrored so that it can be deployed, but it must not become `latest`
+and must stay deletable:
+
+```yaml
+    mirror_registry: azure
+    mirror_latest: ${{ github.event_name != 'pull_request' }}
+    mirror_lock: ${{ github.event_name != 'pull_request' }}
+```
 
 ## Container Labels
 
