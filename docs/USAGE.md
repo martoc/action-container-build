@@ -414,7 +414,7 @@ primary registry to the Azure registry, with the same `azure_*` inputs as above:
     azure_registry: nodalsai.azurecr.io
     azure_client_id: ${{ vars.AZURE_ACR_PUSH_CLIENT_ID }}
     azure_tenant_id: ${{ vars.AZURE_TENANT_ID }}
-    azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID_NODALS_AI_PROD }}
 ```
 
 Both registries then hold identical digests for `<repository_name>/<name>:<TAG_VERSION>` and
@@ -444,7 +444,7 @@ its federated credential must trust the run (pull requests included, if they bui
     azure_registry: ${{ vars.AZURE_CONTAINER_REGISTRY }}
     azure_client_id: ${{ vars.AZURE_ACR_PULL_CLIENT_ID }}
     azure_tenant_id: ${{ vars.AZURE_TENANT_ID }}
-    azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID_NODALS_AI_PROD }}
 ```
 
 ### Mirroring a pull request image
