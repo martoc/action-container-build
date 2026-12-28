@@ -78,6 +78,22 @@ inputs:
       so it could never be purged.
     required: false
     default: "true"
+  lock:
+    description: >-
+      In 'manifest' mode with registry 'azure': whether the version tag is
+      locked (write-enabled false) on the registry after the push, the
+      counterpart of ECR's immutable tags. Set to 'false' for a pull request
+      or other pre-release image: a locked tag cannot be deleted, so it could
+      never be purged.
+    required: false
+    default: "false"
+  latest:
+    description: >-
+      In 'manifest' mode: whether the 'latest' tag is moved to the manifest
+      list just created. Set to 'false' for a pull request or other
+      pre-release image, which must not become 'latest'.
+    required: false
+    default: "true"
   pull_registry:
     description: >-
       In 'build' and 'multi-arch' modes: a further registry to log in to
@@ -259,6 +275,14 @@ runs:
 
         MIRROR_LATEST="${{ inputs.mirror_latest }}"
         MIRROR_LOCK="${{ inputs.mirror_lock }}"
+        LOCK="${{ inputs.lock }}"
+        LATEST="${{ inputs.latest }}"
+        for FLAG in "${LOCK}" "${LATEST}"; do
+          if [ "${FLAG}" != "true" ] && [ "${FLAG}" != "false" ]; then
+            echo "lock and latest must be 'true' or 'false', got: ${FLAG}"
+            exit 1
+          fi
+        done
         for FLAG in "${MIRROR_LATEST}" "${MIRROR_LOCK}"; do
           if [ "${FLAG}" != "true" ] && [ "${FLAG}" != "false" ]; then
             echo "mirror_latest and mirror_lock must be 'true' or 'false', got: ${FLAG}"
@@ -421,6 +445,19 @@ runs:
             fi
           fi
         fi
+        # Version tags are immutable on ECR; ACR has no registry-wide setting, so the tag is
+        # locked after the push (ADR 0006 in nodals-ai/documentation).
+        azure_lock_tag() {
+          az acr repository update --name "${AZURE_REGISTRY%%.*}" --image "${REPOSITORY_NAME}/${NAME}:${TAG_VERSION}" --write-enabled false --output none
+          # The CLI reports nothing when the identity lacks the metadata/write action
+          # (AcrPush alone does not carry it); read the attribute back so an unlocked tag
+          # fails the job instead of passing silently.
+          LOCKED=$(az acr repository show-tags --name "${AZURE_REGISTRY%%.*}" --repository "${REPOSITORY_NAME}/${NAME}" --detail --query "[?name=='${TAG_VERSION}'].changeableAttributes.writeEnabled | [0]" --output tsv)
+          if [ "${LOCKED}" != "false" ]; then
+            echo "Tag ${REPOSITORY_NAME}/${NAME}:${TAG_VERSION} is still writable on ${AZURE_REGISTRY} (writeEnabled=${LOCKED}); the identity needs registries/metadata/write"
+            exit 1
+          fi
+        }
         if [ "${MODE}" = "manifest" ]; then
           export DOCKER_CLI_EXPERIMENTAL=enabled
           IFS=',' read -ra ARCH_LIST <<< "${PLATFORMS}"
@@ -433,8 +470,13 @@ runs:
           done
           docker manifest create ${IMAGE_BASE}:${TAG_VERSION} ${MANIFEST_AMENDS_VERSION}
           docker manifest push ${IMAGE_BASE}:${TAG_VERSION}
-          docker manifest create ${IMAGE_BASE}:latest ${MANIFEST_AMENDS_LATEST}
-          docker manifest push ${IMAGE_BASE}:latest
+          if [ "${LATEST}" = "true" ]; then
+            docker manifest create ${IMAGE_BASE}:latest ${MANIFEST_AMENDS_LATEST}
+            docker manifest push ${IMAGE_BASE}:latest
+          fi
+          if [ "${REGISTRY}" = "azure" ] && [ "${LOCK}" = "true" ]; then
+            azure_lock_tag
+          fi
           if [ "${SIGN}" = "true" ]; then
             # Keyless: the certificate names this workflow run through GitHub OIDC. The digest is
             # signed, not the tag, and the mirror below holds the same digest.
@@ -455,17 +497,7 @@ runs:
             fi
             docker buildx imagetools create "${MIRROR_TAGS[@]}" "${IMAGE_BASE}:${TAG_VERSION}"
             if [ "${MIRROR_LOCK}" = "true" ]; then
-              # Version tags are immutable on ECR; ACR has no registry-wide setting, so
-              # the tag is locked after the push (ADR 0006 in nodals-ai/documentation).
-              az acr repository update --name "${AZURE_REGISTRY%%.*}" --image "${REPOSITORY_NAME}/${NAME}:${TAG_VERSION}" --write-enabled false --output none
-              # The CLI reports nothing when the identity lacks the metadata/write action
-              # (AcrPush alone does not carry it); read the attribute back so an unlocked tag
-              # fails the job instead of passing silently.
-              LOCKED=$(az acr repository show-tags --name "${AZURE_REGISTRY%%.*}" --repository "${REPOSITORY_NAME}/${NAME}" --detail --query "[?name=='${TAG_VERSION}'].changeableAttributes.writeEnabled | [0]" --output tsv)
-              if [ "${LOCKED}" != "false" ]; then
-                echo "Tag ${REPOSITORY_NAME}/${NAME}:${TAG_VERSION} is still writable on ${AZURE_REGISTRY} (writeEnabled=${LOCKED}); the identity needs registries/metadata/write"
-                exit 1
-              fi
+              azure_lock_tag
             fi
             if [ "${SIGN}" = "true" ]; then
               cosign sign --yes "${MIRROR_BASE}@${DIGEST}"
