@@ -53,6 +53,8 @@ A GitHub Action that builds and pushes container images to Docker Hub, AWS ECR, 
 | `mirror_registry` | In `manifest` mode, a second registry that receives a copy of the manifest list: `azure` | No | `""` |
 | `mirror_latest` | With `mirror_registry`, whether the copy also moves the mirror's `latest` tag | No | `"true"` |
 | `mirror_lock` | With `mirror_registry: azure`, whether the version tag is locked on the mirror after the copy | No | `"true"` |
+| `lock` | In `manifest` mode with `registry: azure`, whether the version tag is locked after the push | No | `"false"` |
+| `latest` | In `manifest` mode, whether the `latest` tag is moved to the new manifest list | No | `"true"` |
 | `pull_registry` | In `build` and `multi-arch` modes, a further registry to log in to before the build, for base images: `azure` | No | `""` |
 | `sign` | In `manifest` mode, `true` signs the manifest list with cosign, keyless (needs `id-token: write`; public repositories) | No | `"false"` |
 | `platforms` | Build platforms | No | `linux/arm64,linux/amd64` |

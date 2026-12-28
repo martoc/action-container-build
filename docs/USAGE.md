@@ -64,6 +64,8 @@ account.
 | `mirror_registry` | In `manifest` mode only: a second registry that receives a copy of the manifest list just pushed, under the same repository and tags. Valid values: `azure`. The copy is made with `docker buildx imagetools create` from the primary registry; nothing is rebuilt, and the version tag is locked on the mirror after the copy | No | `""` |
 | `mirror_latest` | With `mirror_registry`: whether the copy also moves the mirror's `latest` tag. `false` for a pull request or other pre-release image | No | `"true"` |
 | `mirror_lock` | With `mirror_registry: azure`: whether the version tag is locked (`write-enabled false`) on the mirror after the copy. `false` for a pull request or other pre-release image, because a locked tag cannot be purged | No | `"true"` |
+| `lock` | In `manifest` mode with `registry: azure`: whether the version tag is locked (`write-enabled false`) on the registry after the push, the counterpart of ECR's immutable tags. `false` for a pull request or other pre-release image, because a locked tag cannot be purged | No | `"false"` |
+| `latest` | In `manifest` mode: whether the `latest` tag is moved to the manifest list just created. `false` for a pull request or other pre-release image, which must not become `latest` | No | `"true"` |
 | `pull_registry` | In `build` and `multi-arch` modes: a further registry to log in to before the build, so the Dockerfile can pull a base image from it. Valid values: `azure`, which logs in to `azure_registry` as `azure_client_id` (`AcrPull` is enough). Ignored when `registry` is `azure`; an error in `manifest` mode | No | `""` |
 | `sign` | In `manifest` mode only: `true` signs the manifest list (and its mirror) with cosign, keyless, with the job's GitHub OIDC identity. The job needs `id-token: write`. The signature goes to the public Sigstore transparency log, which names the repository and workflow, so use it for public repositories. Verify with `cosign verify <image>@<digest> --certificate-identity-regexp '^https://github.com/<owner>/<repo>/' --certificate-oidc-issuer https://token.actions.githubusercontent.com` | No | `"false"` |
 | `platforms` | Platforms to build for (e.g., `linux/amd64`, `linux/arm64`) | No | `linux/arm64,linux/amd64` |
@@ -471,3 +473,26 @@ These labels include information such as:
 * Source repository URL
 * Build date and commit SHA
 * Description and documentation links
+
+### Azure as the only registry
+
+With `registry: azure` nothing is mirrored: the per-architecture images and the manifest list go
+straight to the Azure Container Registry. Lock the version tag on a release and keep a pull
+request image out of `latest`:
+
+```yaml
+- uses: martoc/action-container-build@v0
+  with:
+    mode: manifest
+    registry: azure
+    repository_name: data-platform
+    azure_registry: ${{ vars.AZURE_CONTAINER_REGISTRY }}
+    azure_client_id: ${{ vars.AZURE_ACR_PUSH_CLIENT_ID }}
+    azure_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+    azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    lock: ${{ github.event_name != 'pull_request' }}
+    latest: ${{ github.event_name != 'pull_request' }}
+```
+
+The identity needs `registries/metadata/write` as well as `AcrPush` to lock a tag; the action reads
+the lock back and fails the job when the tag is still writable.
